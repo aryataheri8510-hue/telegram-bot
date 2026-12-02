@@ -13,7 +13,12 @@ log = logging.getLogger("telegram-ai-bot")
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 WEBHOOK_SECRET = os.environ["TELEGRAM_WEBHOOK_SECRET"]
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+# Prefer Google's lighter model; keep the existing model as a fallback.
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_MODELS = [
+    MODEL_NAME,
+    "gemini-3.8-flash",
+]
 
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
     raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, numbers, _ or -")
@@ -56,19 +61,33 @@ def make_ai_reply(chat_id, user_text):
         )
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_text)]))
 
-    result = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=(
-                "You are a helpful, friendly Telegram assistant. "
-                "Reply in the same language as the user. Be clear and concise. "
-                "If you are unsure, say so instead of inventing facts."
-            ),
-            temperature=0.7,
-            max_output_tokens=800,
-        ),
-    )
+    result = None
+    last_error = None
+    for model_name in dict.fromkeys(FALLBACK_MODELS):
+        try:
+            log.info("Trying Gemini model: %s", model_name)
+            result = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=(
+                        "You are a helpful, friendly Telegram assistant. "
+                        "Reply in the same language as the user. Be clear and concise. "
+                        "If you are unsure, say so instead of inventing facts."
+                    ),
+                    temperature=0.7,
+                    max_output_tokens=800,
+                ),
+            )
+            break
+        except Exception as exc:
+            last_error = exc
+            log.warning("Gemini model %s failed: %s", model_name, exc)
+
+    if result is None:
+        log.error("All configured Gemini models failed")
+        raise last_error
+
     answer = (result.text or "").strip()
     if not answer:
         answer = "متأسفانه پاسخ مناسبی تولید نشد. لطفاً دوباره سؤال کن."
