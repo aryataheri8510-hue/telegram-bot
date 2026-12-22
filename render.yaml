@@ -15,3 +15,5 @@ services:
         generateValue: true
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
+      - key: TWELVE_DATA_API_KEY
+        sync: false
